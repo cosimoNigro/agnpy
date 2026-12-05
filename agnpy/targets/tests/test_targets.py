@@ -3,7 +3,8 @@ import numpy as np
 import astropy.units as u
 import pytest
 from astropy.coordinates import Distance
-from astropy.constants import M_sun, G, sigma_sb
+from scipy.integrate import quad
+from astropy.constants import M_sun, G, c, sigma_sb
 from agnpy.emission_regions import Blob
 from agnpy.targets import (
     CMB,
@@ -184,6 +185,28 @@ class TestSSDisk:
             1 / 4,
         ).to("K")
         assert u.isclose(disk_test.T(R), T_expected, atol=0 * u.K, rtol=1e-2)
+
+    @pytest.mark.parametrize("r", [1e15, 3e15] * u.cm)
+    def test_u(self, r):
+        """test the energy density on the axis against the solid-angle integral
+        of Eq. 69 in [Dermer2009]_ (Eq. 20 in [Dermer2002]_), integrated with
+        scipy in the disk radius"""
+        R_in = disk_test.R_in.to_value("cm")
+        R_out = disk_test.R_out.to_value("cm")
+        _r = r.to_value("cm")
+
+        def integrand(R):
+            phi = 1 - np.sqrt(R_in / R)
+            return phi / (np.power(R, 2) * np.power(_r**2 + R**2, 3 / 2))
+
+        integral = quad(integrand, R_in, R_out, epsabs=0, epsrel=1e-8, limit=200)[0]
+        u_expected = (
+            3 * G * M_BH_test * m_dot_test * r / (8 * np.pi * c)
+            * integral * u.Unit("cm-4")
+        ).to("erg cm-3")
+        assert u.isclose(
+            disk_test.u(r), u_expected, atol=0 * u.Unit("erg cm-3"), rtol=1e-2
+        )
 
     @pytest.mark.parametrize("R_out", [1e2, 1e3, 1e4])
     @pytest.mark.parametrize("mu_s", [0.5, 0.8, 1.0])
