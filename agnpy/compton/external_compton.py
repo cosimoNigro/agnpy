@@ -349,7 +349,6 @@ class ExternalCompton(RadiativeProcess):
         integrand = (
             phi_disk
             / np.power(epsilon, 2)
-            / _mu
             / np.power(np.power(_mu, -2) - 1, 3 / 2)
             * N_e
             / np.power(_gamma, 2)

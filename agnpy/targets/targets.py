@@ -448,9 +448,7 @@ class SSDisk:
             / (8 * np.pi * c * self.eta * np.power(r, 3))
         )
         integrand = (
-            1
-            / mu
-            * np.power(np.power(mu, -2) - 1, -3 / 2)
+            np.power(np.power(mu, -2) - 1, -3 / 2)
             * self.evaluate_phi_disk_mu(mu, self.R_in_tilde, r_tilde)
         )
         if blob:
