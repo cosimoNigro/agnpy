@@ -202,6 +202,17 @@ class TestSSDisk:
         L = 2 * (4 * np.pi * np.power(d_L, 2) * np.trapz(F_nu, nu, axis=0))
         assert u.isclose(L, L_disk_test, atol=0 * u.Unit("erg s-1"), rtol=0.1)
 
+    @pytest.mark.parametrize("r", [1e15, 1e16, 1e17, 1e18] * u.cm)
+    @pytest.mark.parametrize("blob", [None, blob_test])
+    def test_u_convergence(self, r, blob):
+        """test that the energy density at the default mu_size is converged,
+        also far from the disk, where the subtended angles are small"""
+        u_default = disk_test.u(r, blob)
+        u_converged = disk_test.u(r, blob, mu_size=10000)
+        assert u.isclose(
+            u_default, u_converged, atol=0 * u.Unit("erg cm-3"), rtol=1e-2
+        )
+
 
 class TestSphericalShellBLR:
     """class grouping all the tests related to the SphericalShellBLR target"""

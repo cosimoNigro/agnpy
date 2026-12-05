@@ -426,7 +426,7 @@ class SSDisk:
             nu, z, self.L_disk, self.M_BH, self.m_dot, self.R_in, self.R_out, d_L, mu_s
         )
 
-    def u(self, r, blob=None):
+    def u(self, r, blob=None, mu_size=100):
         """integral energy density of radiation produced by the Disk at the distance
         r along the jet axis. Integral over the solid angle of Eq. 69 in [Dermer2009]_.
 
@@ -437,9 +437,17 @@ class SSDisk:
         blob : :class:`~agnpy.emission_regions.Blob`
             if provided, the energy density is computed in a reference frame
             comvoing with the blob
+        mu_size : int
+            size of the array of zenith angles to integrate over, they are
+            sampled at disk radii spaced logarithmically between R_in and R_out
         """
         r_tilde = (r / self.R_g).to_value("")
-        mu = self.evaluate_mu_from_r_tilde(self.R_in_tilde, self.R_out_tilde, r_tilde)
+        # the integrand is concentrated near the inner edge of the disk, which
+        # for r >> R_out a linear grid in mu does not resolve
+        R_tilde = np.logspace(
+            np.log10(self.R_out_tilde), np.log10(self.R_in_tilde), mu_size
+        ).reshape((mu_size,) + (1,) * np.ndim(r_tilde))
+        mu = 1 / np.sqrt(1 + np.power(R_tilde / r_tilde, 2))
         prefactor = (
             3
             * self.l_Edd
