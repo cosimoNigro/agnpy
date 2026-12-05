@@ -1,13 +1,16 @@
 # test the synchrotron module
 import numpy as np
 import astropy.units as u
-from astropy.constants import m_e
+from astropy.constants import m_e, c
 from astropy.coordinates import Distance
 import pytest
 from pathlib import Path
+from scipy.integrate import quad
 from agnpy.emission_regions import Blob
 from agnpy.spectra import PowerLaw, LogParabola, BrokenPowerLaw
 from agnpy.synchrotron import Synchrotron, nu_synch_peak
+from agnpy.synchrotron.synchrotron import single_particle_synch_power
+from agnpy.utils.conversion import nu_to_epsilon_prime, B_to_cgs, lambda_c_e
 from agnpy.utils.math import trapz_loglog
 
 from agnpy.utils.validation_utils import (
@@ -223,3 +226,70 @@ class TestSynchrotron:
         gamma = 100
         nu_synch = nu_synch_peak(1 * u.G, gamma).to_value("Hz")
         assert np.isclose(nu_synch, 27992489872.33304, atol=0)
+
+    @pytest.mark.parametrize(
+        "n_e",
+        [
+            PowerLaw(k=1e2 * u.Unit("cm-3"), p=2.5, gamma_min=1e2, gamma_max=1e7),
+            BrokenPowerLaw(
+                k=1e2 * u.Unit("cm-3"),
+                p1=2.0,
+                p2=3.0,
+                gamma_b=1e4,
+                gamma_min=1e2,
+                gamma_max=1e7,
+            ),
+        ],
+    )
+    def test_tau_ssa_sharp_bounds(self, n_e):
+        r"""Check the SSA opacity of a distribution with sharp bounds against an
+        independent numerical integral of Eq. 6.50 in Rybicki & Lightman (1979)
+        integrated by parts, which contains the delta functions at the bounds:
+        :math:`\int (n / \gamma^2) \, d(\gamma^2 P) / d\gamma \, d\gamma`."""
+        B = 1 * u.G
+        B_cgs = B_to_cgs(B)
+        R_b = 1e16 * u.cm
+        z, delta_D = 0, 1
+        d_L = 1e27 * u.cm
+        nu_low = nu_synch_peak(B, n_e.gamma_min)
+        nu_high = nu_synch_peak(B, n_e.gamma_max)
+        nu = np.concatenate(
+            [np.logspace(-3, 3, 7) * nu_low, np.logspace(-1, 1, 3) * nu_high]
+        )
+        gamma = np.logspace(2, 7, 2000)
+        tau = Synchrotron.evaluate_tau_ssa(
+            nu, z, d_L, delta_D, B, R_b, n_e, *n_e.parameters, gamma=gamma
+        )
+
+        def tau_by_parts(_nu):
+            epsilon = nu_to_epsilon_prime(_nu, z, delta_D)
+            P_unit = single_particle_synch_power(B_cgs, epsilon, 1e3).unit
+
+            def gamma2_P(_gamma):
+                P = single_particle_synch_power(B_cgs, epsilon, _gamma)
+                return _gamma ** 2 * P.to_value(P_unit)
+
+            def integrand(log_gamma):
+                _gamma = np.exp(log_gamma)
+                h = 1e-5 * _gamma
+                derivative = (gamma2_P(_gamma + h) - gamma2_P(_gamma - h)) / (2 * h)
+                n = n_e(np.asarray([_gamma]))[0].to_value("cm-3")
+                return n / _gamma * derivative
+
+            # one decade at a time, the integrand spans many orders of magnitude
+            log_gamma = np.log(np.logspace(2, 7, 6))
+            integral = sum(
+                quad(integrand, a, b, epsabs=0, epsrel=1e-8, limit=200)[0]
+                for a, b in zip(log_gamma[:-1], log_gamma[1:])
+            )
+            k_epsilon = (
+                np.power(lambda_c_e / c, 3)
+                / (8 * np.pi * m_e * np.power(epsilon, 2))
+                * integral
+                * u.Unit("cm-3")
+                * P_unit
+            )
+            return (2 * k_epsilon * R_b).to_value("")
+
+        tau_ref = np.asarray([tau_by_parts(_nu) for _nu in nu])
+        assert u.allclose(tau, tau_ref, atol=0, rtol=1e-2)

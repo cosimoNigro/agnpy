@@ -24,6 +24,21 @@ def R(x):
     return term_1_num / term_1_denom * term_2_num / term_2_denom * np.exp(-x)
 
 
+def dlnR_dlnx(x):
+    """logarithmic derivative of :func:`~agnpy.synchrotron.R`, d ln R / d ln x"""
+    x_23 = np.power(x, 2 / 3)
+    x_43 = np.power(x, 4 / 3)
+    return (
+        1 / 3
+        - (1 / 3) * 3.4 * x_23 / (1 + 3.4 * x_23)
+        + (2 / 3 * 2.21 * x_23 + 4 / 3 * 0.347 * x_43)
+        / (1 + 2.21 * x_23 + 0.347 * x_43)
+        - (2 / 3 * 1.353 * x_23 + 4 / 3 * 0.217 * x_43)
+        / (1 + 1.353 * x_23 + 0.217 * x_43)
+        - x
+    )
+
+
 def nu_synch_peak(B, gamma, mass=m_e):
     """observed peak frequency for monoenergetic electrons
     Eq. 7.19 in [DermerMenon2009]_"""
@@ -111,19 +126,40 @@ class Synchrotron(RadiativeProcess):
         integrator=np.trapz,
         gamma=gamma_e_to_integrate,
     ):
-        """Computes the synchrotron self-absorption opacity for a general set
+        r"""Computes the synchrotron self-absorption opacity for a general set
         of model parameters, see :func:`~agnpy:synchrotron.Synchrotron.evaluate_sed_flux`
-        for parameters definition. Eq. before 7.122 in [DermerMenon2009]_."""
+        for parameters definition. Eq. before 7.122 in [DermerMenon2009]_.
+
+        The particle distributions vanish outside [gamma_min, gamma_max], so
+        :math:`n / \gamma^2` jumps at the bounds and its derivative has delta
+        functions there. To include them, the integral is evaluated in the form
+        obtained by integrating by parts,
+
+        .. math::
+            -\int {\rm d}\gamma \, P(\gamma) \, \gamma^2 \frac{\rm d}{{\rm d}\gamma}
+            \left(\frac{n(\gamma)}{\gamma^2}\right) =
+            \int {\rm d}\gamma \, \frac{n(\gamma)}{\gamma^2}
+            \frac{\rm d}{{\rm d}\gamma} \left(\gamma^2 P(\gamma)\right) =
+            \int {\rm d}\gamma \, \frac{2 n(\gamma) P(\gamma)}{\gamma}
+            \left(1 - \frac{{\rm d} \ln R}{{\rm d} \ln x}\right),
+
+        which has no surface terms and needs no derivative of the distribution."""
         # conversions
         epsilon = nu_to_epsilon_prime(nu, z, delta_D, m = m_e)
         B_cgs = B_to_cgs(B)
         # multidimensional integration
         _gamma, _epsilon = axes_reshaper(gamma, epsilon)
-        SSA_integrand = n_e.evaluate_SSA_integrand(_gamma, *args)
-        integrand = SSA_integrand * single_particle_synch_power(B_cgs, _epsilon, _gamma)
+        x = calc_x(B_cgs, _epsilon, _gamma)
+        integrand = (
+            2
+            * n_e.evaluate(_gamma, *args)
+            * single_particle_synch_power(B_cgs, _epsilon, _gamma)
+            * (1 - dlnR_dlnx(x))
+            / _gamma
+        )
         integral = integrator(integrand, gamma, axis=0)
         prefactor_k_epsilon = (
-            -1 / (8 * np.pi * m_e * np.power(epsilon, 2)) * np.power(lambda_c_e / c, 3)
+            1 / (8 * np.pi * m_e * np.power(epsilon, 2)) * np.power(lambda_c_e / c, 3)
         )
         k_epsilon = (prefactor_k_epsilon * integral).to("cm-1")
         return (2 * k_epsilon * R_b).to_value("")
