@@ -16,6 +16,7 @@ import agnpy.time_evolution.blob_ltt_integration as blob_ltt_integration
 from agnpy.time_evolution.blob_ltt_integration import (
     _constant_kernel_cgs, _expanding_kernel_shape_cgs,
 )
+from agnpy.bsm.liv import LIVdelay
 
 C_CGS = c.to_value("cm/s")
 SED_UNIT = u.Unit("erg / (cm2 s)")
@@ -577,3 +578,20 @@ class TestCalcSedsOverTime:
                 energy_change_functions=synchrotron_loss(Synchrotron(blob)),
             )
 
+    def test_calc_propagation_effects(self):
+        V_b = 4 / 3 * np.pi * self.R ** 3
+        W_e = 1e48 * u.erg # total energy in electrons 
+        n_e = PowerLaw.from_total_energy(W_e, V_b, p=2.8, gamma_min=1e2, gamma_max=1e8, mass=m_e)
+        blob = Blob(self.R, B=0.1*u.G, n_e=n_e)
+        time_obs_array = np.linspace(self._lc(), self._lc()+3600, 7) * u.s
+        nu = np.logspace(25, 28, 8) * u.Hz
+        withliv = LIVdelay(lambda_liv=5000*u.s/u.TeV, n_liv=1)
+
+        assert np.allclose(
+            calc_seds_over_time(
+                blob, time_obs_array, nu, expansion=BlobExpansion(0.1 * c),
+                energy_change_functions=synchrotron_loss(Synchrotron(blob)),
+                propagation_effect=withliv
+            )[6],
+            u.Quantity([4.86958952e-13, 3.02454884e-13, 1.40394586e-13, 4.16818259e-14, 7.67879842e-15, 8.52030365e-16, 1.24883752e-17, 0.00000000e+00]*u.erg / (u.s*u.cm**2)),
+        )
